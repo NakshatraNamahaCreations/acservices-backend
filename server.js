@@ -21,17 +21,32 @@ app.use(
   })
 );
 
-let transporter;
-function getTransporter() {
-  if (transporter) return transporter;
+function buildTransporter(port) {
   const user = process.env.SMTP_USER;
   const pass = process.env.SMTP_PASS;
   if (!user || !pass) throw new Error('SMTP_USER and SMTP_PASS must be set.');
-  transporter = nodemailer.createTransport({
-    service: 'gmail',
+  return nodemailer.createTransport({
+    host: 'smtp.gmail.com',
+    port,
+    secure: port === 465,
     auth: { user, pass },
+    connectionTimeout: 15000,
+    greetingTimeout: 15000,
+    socketTimeout: 20000,
+    pool: false,
   });
-  return transporter;
+}
+
+async function sendWithFallback(mailOpts) {
+  try {
+    return await buildTransporter(465).sendMail(mailOpts);
+  } catch (err) {
+    if (err && (err.code === 'ETIMEDOUT' || err.code === 'ECONNECTION')) {
+      console.warn('[mailer] port 465 failed, retrying on 587:', err.code);
+      return await buildTransporter(587).sendMail(mailOpts);
+    }
+    throw err;
+  }
 }
 
 function esc(v) {
@@ -49,7 +64,7 @@ async function sendMail({ subject, text, html, replyTo }) {
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean);
-  return getTransporter().sendMail({
+  return sendWithFallback({
     from: `AC Services <${from}>`,
     to,
     subject,
